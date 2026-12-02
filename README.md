@@ -1,138 +1,140 @@
-# 🔍 AI-Powered Data Pipeline Root Cause Analysis & Recovery Assistant
+# Celestia — AI-Powered Data Pipeline Root Cause Analysis & Recovery Platform
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-336791.svg)](https://www.postgresql.org/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%2B-336791.svg)](https://www.postgresql.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-Control_Plane-009688.svg)](https://fastapi.tiangolo.com/)
 [![NetworkX](https://img.shields.io/badge/NetworkX-DAG_Lineage-green.svg)](https://networkx.org/)
 [![Scikit-Learn](https://img.shields.io/badge/Scikit--Learn-Isolation_Forest-orange.svg)](https://scikit-learn.org/)
-[![Streamlit](https://img.shields.io/badge/Streamlit-Interactive_Console-FF4B4B.svg)](https://streamlit.io/)
+[![Streamlit](https://img.shields.io/badge/Streamlit-Operations_Console-FF4B4B.svg)](https://streamlit.io/)
 [![Benchmark Accuracy](https://img.shields.io/badge/Top--1_RCA_Accuracy-100%25-brightgreen.svg)]()
 
-An enterprise data reliability engineering system that doesn't just alert engineers when pipelines break — it **investigates why they broke**, traces upstream dependencies, computes the downstream blast radius, and provides **human-approved recovery orchestration**.
+An industry-hardened Data Reliability Engineering control plane that moves beyond raw alerting: Celestia **mathematically proves which upstream job broke first**, computes downstream blast radius across a bipartite dependency DAG, enforces RBAC and safety preconditions, and orchestrates cascading recovery asynchronously through PostgreSQL `FOR UPDATE SKIP LOCKED` workers.
 
 ---
 
-## 💡 Core Philosophy
+## Live Demo Walkthrough
+
+![Celestia Interactive Walkthrough](docs/assets/celestia-demo.gif)
+
+---
+
+## Core Philosophy
 
 > **The LLM is the narrator, not the detective.**
-> Traditional AI monitoring fails because it feeds unstructured raw logs to an LLM and asks it to guess what broke. 
-> This system uses **graph algorithms (NetworkX)**, **statistical baselines (Tukey IQR)**, and **unsupervised ML (Isolation Forest)** to prove the root cause mathematically. The AI Assistant then translates those grounded facts into an executive incident briefing.
+> Sending raw error logs directly to an LLM causes hallucinations (blaming downstream join failures instead of the upstream ingestion fault).
+> Celestia proves root causes deterministically first using **NetworkX graph traversal**, **weekday/weekend Tukey IQR baselines**, and **watermark-cached Isolation Forest ML**, then restricts diagnostic briefings strictly to a sanitized JSON evidence contract (`EvidencePackager`).
 
 ---
 
-## 🏛️ System Architecture
+## Product Screenshots
+
+| Landing Showcase & Interactive Triage Workbench | Empirical Benchmark & Rubric |
+|---|---|
+| ![Landing Hero Showcase](docs/assets/01-landing-hero.png) | ![Benchmark Metrics and Checks](docs/assets/02-landing-benchmark.png) |
+
+| Fail-Closed Operator Sign-In Gate (`PBKDF2` + Lockout) | Incident Triage Console & Remediation Preconditions |
+|---|---|
+| ![Operator Sign-In Gate](docs/assets/03-console-auth-gate.png) | ![Incident Triage Console](docs/assets/04-console-triage.png) |
+
+| Topological Lineage Architecture SVG (`PipelineGraph.to_svg()`) | Connection Pool Telemetry & Append-Only Audit Log |
+|---|---|
+| ![Lineage DAG View](docs/assets/05-console-lineage.png) | ![Audit Events and Pool Health](docs/assets/06-console-audit-health.png) |
+
+| FastAPI Control Plane & OpenAPI Endpoints (`/docs`) |
+|---|
+| ![FastAPI Swagger Docs](docs/assets/07-api-docs.png) |
+
+---
+
+## System Architecture
 
 ```mermaid
 flowchart TD
-    A["Raw Sources\nPostgreSQL · CSV · APIs"] --> B["Pipeline Execution &\nMetadata Collection\nJob ID · Durations · Rows · Fingerprints"]
-    B --> C["Monitoring & Data Validation\nFreshness · Schema Drift · IQR Row Counts · Null Spikes"]
-    C --> D["Anomaly Detection Layer\nStatistical Fences + Isolation Forest ML"]
-    B --> E["Pipeline Lineage DAG\nNetworkX Bipartite Graph (Jobs + Datasets)"]
-    D --> F["Root Cause Ranking Engine\n5-Factor Grounded Evidence Scoring (0-100 pts)"]
-    E --> F
-    F --> G["Structured Evidence Package\nLineage Facts · Blast Radius · Log Snippets"]
-    G --> H["AI Diagnostic Assistant\nGrounded Incident Briefing"]
-    H --> I["3-Stage Controlled Recovery Engine\nRecommend ➔ Validate Safety ➔ Human Approval"]
-    I --> J["Cascading Re-run & Health Verification\nPost-verification marks incident RESOLVED"]
+    Landing["Landing Showcase (landing/ :8080)"] --> Console["Thin Streamlit Console (:8501)\nZero DB Secrets in API Mode"]
+    Console -->|"HMAC-SHA256 Bearer Token\nCelestiaAPIClient"| API["FastAPI Control Plane (:8000)\nRate Limiting · RBAC · Security Headers"]
+    API --> PG[("PostgreSQL Pooled Store (7 Tables)\npipeline_jobs · job_execution_logs · dataset_snapshots\nincidents · auth_users · audit_events · recovery_tasks")]
+    API -->|"HTTP 202 Enqueue\nActive-Incident Dedup"| PG
+    Worker["Async Worker Daemon\nFOR UPDATE SKIP LOCKED"] <-->|"Claims & Executes Cascade"| PG
+    Monitor["Monitoring & RCA Engines\n4 Checks · NetworkX DAG · Cached Isolation Forest"] <--> PG
+    Monitor -->|"5-Factor Evidence Score + Sanitized JSON"| Worker
 ```
 
 ---
 
-## 📊 Empirical Evaluation Benchmark
+## Empirical Benchmark & Test Verification
 
-Tested across 15 randomized fault injection experiments and clean baseline runs:
+Evaluated across 15 randomized fault-injection and clean baseline trials plus 11 automated security, API, worker, UI `AppTest`, and E2E lifecycle tests:
 
-| Metric | Measured Score | Industry Benchmark |
-|---|:---:|:---:|
-| **Top-1 Root Cause Accuracy** | **100.0%** (10/10 fault trials) | > 85% |
-| **Top-3 Root Cause Accuracy** | **100.0%** (10/10 fault trials) | > 95% |
-| **False Positive Rate (FPR)** | **0.0%** (0/5 clean baselines) | < 5% |
-| **Mean Diagnosis Latency** | **1.22 seconds** | ~ 45 mins (manual) |
-| **Blast Radius Precision** | **100.0%** (Evaluated vs Ground Truth DAG) | > 80% |
-| **Blast Radius Recall** | **100.0%** (Evaluated vs Ground Truth DAG) | > 80% |
-| **Safety Precondition Enforcement**| **100%** (blocked all unsafe retries) | 100% |
-
----
-
-## 🛠️ Technology Stack
-
-- **Core Engine:** Python 3.10+, Pandas, NumPy
-- **Metadata Database:** PostgreSQL 18 (psycopg2, SQLAlchemy)
-- **Dependency Lineage:** NetworkX (Directed Acyclic Bipartite Graph)
-- **Anomaly Detection:** Scikit-Learn (Isolation Forest), Tukey IQR statistical fences
-- **AI Diagnostics:** Grounded LLM Evidence Packager (Gemini / OpenAI API compatible)
-- **Interactive Console:** Streamlit Dashboard (Live triage, DAG inspector, one-click recovery)
+| Metric | Measured Result | Verification Source |
+|---|---|---|
+| **Top-1 Root Cause Accuracy** | **100.0%** (10/10 fault trials) | `tests/fault_injection/evaluate_system.py` |
+| **Top-3 Root Cause Accuracy** | **100.0%** (10/10 fault trials) | `tests/fault_injection/evaluate_system.py` |
+| **False Positive Rate (FPR)** | **0.0%** (0/5 clean baselines) | `tests/fault_injection/evaluate_system.py` |
+| **Mean Diagnosis Latency** | **6.7 ms** *(vs ~45m manual triage)* | Bounded history + watermark-cached Isolation Forest |
+| **Blast Radius Precision / Recall** | **100.0% / 100.0%** | Ground-truth bipartite DAG evaluation |
+| **Automated Verification Suite** | **11 / 11 Passed (`VERDICT: PASS`)** | `python -m pytest -v` |
+| **System Health Check** | **17 / 17 Passed (100.0%)** | `tests/test_full_system_verification.py` |
 
 ---
 
-## 🚀 Quick Start Guide
+## Production Hardening & Technology Stack
 
-### 1. Clone & Install Dependencies
-```bash
-git clone https://github.com/Xlobot/Celestia.git
-cd Celestia
-pip install -r requirements.txt
-```
+- **Control-Plane API & Async Queue:** FastAPI, Uvicorn, Pydantic v2, sliding-window rate limiter (`429`), security response headers, PostgreSQL `FOR UPDATE SKIP LOCKED` worker consumer (`src/worker/tasks.py`), active-task unique index deduplication.
+- **Database & Security:** PostgreSQL 16+ via `ThreadedConnectionPool` and SQLAlchemy `QueuePool` (`URL.create()`, SSL enforcement, statement timeout), OWASP salted `PBKDF2-HMAC-SHA256` (`600,000` iterations), failed-login lockout, 3-tier RBAC (`viewer`, `operator`, `admin`), immutable append-only `audit_events`, and secret/DSN redaction (`redact_sensitive_text()`).
+- **RCA & ML Engine:** NetworkX bipartite DAG (`PipelineGraph`), day-typed Tukey IQR row-count & null-rate checks, timestamp freshness SLA, `O(1)` MD5 schema fingerprinting, and bounded LRU-cached Scikit-Learn `IsolationForest`.
+- **Frontend & Containerization:** Warm Editorial + Deep Obsidian console (`src/dashboard/app.py`), interactive HTML/SVG showcase (`landing/`), multi-stage non-root `Dockerfile` (`USER celestia`), and DB-isolated `docker-compose.yml`.
 
-### 2. Configure Environment & PostgreSQL
-Copy the environment template and configure database credentials (dynamic environment variables):
+---
+
+## Quick Start Guide
+
+### Option A: Run Locally (Python + PostgreSQL)
+
+1. **Install dependencies and configure environment:**
+   ```bash
+   pip install -r requirements.txt
+   cp .env.example .env
+   ```
+2. **Initialize all 7 idempotent tables & indexes, backfill baseline history, and create an admin account:**
+   ```bash
+   python db/init_db.py
+   python pipelines/backfill_history.py
+   python -m src.security.auth create-user --email admin@company.com --name "Platform Admin" --role admin
+   ```
+3. **Start the decoupled stack:**
+   ```bash
+   # Terminal 1: FastAPI Control Plane (http://localhost:8000/docs)
+   python -m uvicorn src.api.app:app --host 127.0.0.1 --port 8000
+
+   # Terminal 2: Async Recovery Worker Consumer
+   python -m src.worker.tasks --poll-seconds 1.5
+
+   # Terminal 3: Operations Console (http://localhost:8501)
+   streamlit run src/dashboard/app.py --server.port 8501
+
+   # Terminal 4 (Optional): Product Showcase Landing Page (http://localhost:8080)
+   python -m http.server 8080 --directory landing
+   ```
+
+### Option B: Containerized Stack (`docker-compose.yml`)
+
 ```bash
 cp .env.example .env
+# Edit .env with strong DB_PASSWORD and AUTH_TOKEN_SECRET (>= 32 chars)
+docker compose up --build -d
 ```
-Ensure PostgreSQL is running locally on port 5432, then apply the non-destructive idempotent schema:
-```bash
-psql -U postgres -d pipeline_rca -f db/schema.sql
-
-# Note: For an explicit development reset, you can run:
-# psql -U postgres -d pipeline_rca -f db/reset_dev_db.sql
-```
-
-### 3. Generate Historical Baselines & Run Pipeline
-```bash
-# Backfill 21 days of normal baseline history
-python pipelines/backfill_history.py
-
-# Run monitoring checks
-python src/monitoring/monitor.py
-```
-
-### 4. Launch the Interactive Dashboard
-```bash
-streamlit run src/dashboard/app.py
-```
-Open your browser to: **`http://localhost:8501`**
+In Compose mode, the Streamlit `ui` container runs strictly as a thin HTTP client (`CELESTIA_API_URL=http://api:8000`) with zero PostgreSQL credentials mounted.
 
 ---
 
-## 🧪 Injected Fault Scenarios (Reproducible Test Suite)
+## Verification & Study Guide
 
-You can trigger any failure on demand using the CLI:
 ```bash
-# 1. 80% Volume Drop (Partial ingestion failure)
-python data/generator.py --scenario row_drop --date 2026-11-11
-python pipelines/run_pipeline.py --date 2026-11-11
-python src/monitoring/monitor.py --date 2026-11-11
+# Run full security, API, worker, AppTest UI, E2E recovery & 17-point verification suite
+python -m pytest -v
 
-# 2. Revenue Null Spike (Currency service ETL failure)
-python data/generator.py --scenario null_spike --date 2026-11-08
-
-# 3. Schema Drift (Upstream team changes customer_id from INT to STRING)
-python data/generator.py --scenario schema_drift --date 2026-11-09
-
-# 4. Missing Source File (Source API timeout)
-python data/generator.py --scenario missing_file --date 2026-11-06
-
-# Run full system master verification suite (17 automated tests)
-python tests/test_full_system_verification.py
-
-# Run formal evaluation benchmark (Accuracy, Latency, Ground-Truth Lineage)
+# Run 15-trial fault-injection benchmark (Top-1, FPR, Blast Radius, Latency)
 python tests/fault_injection/evaluate_system.py
 ```
 
----
-
-## 💼 Resume & Interview Highlights
-
-- **Built an End-to-End Autonomous Data Reliability System:** Modeled a bipartite DAG using NetworkX to map job transformations and dataset dependencies, tracking data lineage and blast radius propagation.
-- **Formulated Grounded Root Cause Scoring Heuristics:** Designed a 5-factor scoring engine combining lineage ancestry, execution status, timeline chronology, and Isolation Forest ML anomaly scores, achieving **100% Top-1 root cause accuracy** across controlled fault injection trials.
-- **Implemented 3-Stage Human-in-the-Loop Recovery:** Engineered safety validation preconditions to block retry loops and unsafe executions, with automated cascading DAG re-runs that cut incident resolution time from 45 minutes to under 2 seconds.
-- **Eliminated AI Hallucinations via Evidence Contracts:** Built a strict JSON contract layer ensuring LLM-generated incident briefings are 100% grounded in verifiable execution metadata.
+For a simplified end-to-end walkthrough of every module, database table, and interview Q&A, read [`STUDY_NOTES.md`](STUDY_NOTES.md).

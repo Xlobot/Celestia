@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS job_execution_logs (
 
 CREATE INDEX IF NOT EXISTS idx_execlog_run_date ON job_execution_logs(run_date DESC);
 CREATE INDEX IF NOT EXISTS idx_execlog_job_date ON job_execution_logs(job_id, run_date DESC);
+CREATE INDEX IF NOT EXISTS idx_execlog_job_date_started ON job_execution_logs(job_id, run_date DESC, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_execlog_status   ON job_execution_logs(status);
 
 -- ============================================================
@@ -123,8 +124,85 @@ CREATE TABLE IF NOT EXISTS incidents (
     created_at          TIMESTAMPTZ     NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_incident_date   ON incidents(run_date DESC);
-CREATE INDEX IF NOT EXISTS idx_incident_status ON incidents(status);
+CREATE INDEX IF NOT EXISTS idx_incident_date        ON incidents(run_date DESC);
+CREATE INDEX IF NOT EXISTS idx_incident_status      ON incidents(status);
+CREATE INDEX IF NOT EXISTS idx_incidents_status_date ON incidents(status, run_date DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_incidents_open_dedup
+    ON incidents (run_date, trigger_type, affected_datasets)
+    WHERE status IN ('open', 'investigating');
+
+-- ============================================================
+-- TABLE 5: auth_users
+-- Console RBAC identities and salted PBKDF2 password hashes.
+-- ============================================================
+CREATE TABLE IF NOT EXISTS auth_users (
+    user_id          BIGSERIAL       PRIMARY KEY,
+    email            VARCHAR(200)    NOT NULL UNIQUE,
+    display_name     VARCHAR(200)    NOT NULL,
+    role             VARCHAR(30)     NOT NULL
+                     CHECK (role IN ('viewer', 'operator', 'admin')),
+    password_hash    VARCHAR(300)    NOT NULL,
+    is_active        BOOLEAN         NOT NULL DEFAULT TRUE,
+    failed_attempts  INT             NOT NULL DEFAULT 0,
+    locked_until     TIMESTAMPTZ,
+    last_login_at    TIMESTAMPTZ,
+    created_at       TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ     NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_users_email ON auth_users(LOWER(email));
+
+-- ============================================================
+-- TABLE 6: audit_events
+-- Immutable append-only audit trail for auth, RBAC, and recovery.
+-- ============================================================
+CREATE TABLE IF NOT EXISTS audit_events (
+    event_id         BIGSERIAL       PRIMARY KEY,
+    event_time       TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
+    actor            VARCHAR(200)    NOT NULL,
+    actor_role       VARCHAR(30)     NOT NULL,
+    action           VARCHAR(100)    NOT NULL,
+    resource_type    VARCHAR(100)    NOT NULL,
+    resource_id      VARCHAR(200),
+    outcome          VARCHAR(30)     NOT NULL
+                     CHECK (outcome IN ('success', 'denied', 'blocked', 'failed')),
+    details          JSONB           NOT NULL DEFAULT '{}'
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_events_time   ON audit_events(event_time DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_events_action ON audit_events(action, event_time DESC);
+
+-- ============================================================
+-- TABLE 7: recovery_tasks
+-- Transactional background worker queue for async recovery runs.
+-- ============================================================
+CREATE TABLE IF NOT EXISTS recovery_tasks (
+    task_id          BIGSERIAL       PRIMARY KEY,
+    incident_id      BIGINT          NOT NULL REFERENCES incidents(incident_id) ON DELETE CASCADE,
+    task_type        VARCHAR(50)     NOT NULL
+                     CHECK (task_type IN ('execute_recovery', 'admin_override')),
+    status           VARCHAR(30)     NOT NULL
+                     CHECK (status IN ('queued', 'running', 'succeeded', 'failed'))
+                     DEFAULT 'queued',
+    requested_by     VARCHAR(200)    NOT NULL,
+    requested_role   VARCHAR(30)     NOT NULL,
+    force            BOOLEAN         NOT NULL DEFAULT FALSE,
+    override_reason  TEXT,
+    payload          JSONB           NOT NULL DEFAULT '{}',
+    result           JSONB           NOT NULL DEFAULT '{}',
+    error_message    TEXT,
+    worker_id        VARCHAR(120),
+    attempts         INT             NOT NULL DEFAULT 0,
+    created_at       TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
+    started_at       TIMESTAMPTZ,
+    finished_at      TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_recovery_tasks_queue
+    ON recovery_tasks(status, created_at ASC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_recovery_tasks_active_incident
+    ON recovery_tasks(incident_id)
+    WHERE status IN ('queued', 'running');
 
 -- ============================================================
 -- SEED DATA: Register core pipeline jobs (idempotent)

@@ -122,7 +122,7 @@ def check_freshness(
         SELECT snapshot_date, created_at, row_count
         FROM dataset_snapshots
         WHERE dataset_name = %s AND snapshot_date <= %s
-        ORDER BY created_at DESC
+        ORDER BY snapshot_date DESC, created_at DESC
         LIMIT 1
         """,
         (dataset_name, run_date)
@@ -142,18 +142,19 @@ def check_freshness(
     last_created_at = latest["created_at"]
     last_date = latest["snapshot_date"]
 
-    # If snapshot exists for this exact run date, it is fresh
-    if last_date == run_date:
-        return []
+    if last_created_at.tzinfo is None:
+        last_created_at = last_created_at.replace(tzinfo=timezone.utc)
 
+    # For pre-generated simulated dates (run_date != today) checked without explicit as_of_time,
+    # wall-clock created_at reflects simulation date rather than synthetic partition date.
     if as_of_time is None:
+        if last_date == run_date and run_date != date.today() and last_created_at.astimezone(timezone.utc).date() != last_date:
+            return []
         if run_date == date.today():
             as_of_time = datetime.now(timezone.utc)
         else:
             as_of_time = datetime(run_date.year, run_date.month, run_date.day, 23, 59, 59, tzinfo=timezone.utc)
 
-    if last_created_at.tzinfo is None:
-        last_created_at = last_created_at.replace(tzinfo=timezone.utc)
     if as_of_time.tzinfo is None:
         as_of_time = as_of_time.replace(tzinfo=timezone.utc)
 
@@ -329,7 +330,8 @@ def check_row_count(
         severity = "medium"
 
     direction = "below" if today_count < lower else "above"
-    fence     = lower if direction == "below" else upper
+    fence_label = "lower" if direction == "below" else "upper"
+    fence = lower if direction == "below" else upper
 
     return [{
         "check":        "row_count_anomaly",
@@ -337,7 +339,7 @@ def check_row_count(
         "severity":     severity,
         "trigger_type": "row_count_anomaly",
         "detail": (
-            f"Row count {today_count:,} is {direction} the {direction.split()[0]} fence "
+            f"Row count {today_count:,} is {direction} the {fence_label} fence "
             f"{fence:,.0f} (baseline median: {median:,.0f}, change: {pct_change:.1f}%)"
         ),
         "evidence": {

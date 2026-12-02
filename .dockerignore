@@ -1,0 +1,13 @@
+.git
+.venv
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.agents/
+.env
+logs/*.log
+data/raw/*.csv
+data/processed/*.csv
+*.zip

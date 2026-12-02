@@ -32,8 +32,10 @@ def run_e2e_recovery_test():
     print("STEP 1: SIMULATE OPEN INCIDENT FOR MISSING SOURCE FILE (Nov 06)")
     print("=" * 65)
 
-    # Clean existing incident for Nov 06 if any
+    # Clean existing incident and ensure missing source file precondition for Nov 06
     execute("DELETE FROM incidents WHERE run_date = %s", (run_date,))
+    if raw_orders_file.exists():
+        raw_orders_file.unlink()
 
     # Create incident for missing file
     inc_id = execute_returning(
@@ -96,6 +98,17 @@ def run_e2e_recovery_test():
     print(f"Resolved By:      {db_inc['resolved_by']}")
     print(f"Resolved At:      {db_inc['resolved_at']}")
     print(f"Resolution Notes: {db_inc['resolution_notes']}")
+
+    assert plan_blocked["is_safe_to_execute"] is False
+    assert plan_ready["is_safe_to_execute"] is True
+    assert db_inc["status"] == "resolved"
+    assert db_inc["resolved_at"] is not None
+
+
+def test_end_to_end_recovery_lifecycle():
+    """Pytest entry point verifying blocked -> restored -> executed -> resolved lifecycle."""
+    run_e2e_recovery_test()
+
 
 if __name__ == "__main__":
     run_e2e_recovery_test()

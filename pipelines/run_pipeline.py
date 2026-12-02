@@ -170,7 +170,9 @@ def save_dataset_snapshot(
             null_rates         = EXCLUDED.null_rates,
             schema_fingerprint = EXCLUDED.schema_fingerprint,
             schema_snapshot    = EXCLUDED.schema_snapshot,
-            file_size_kb       = EXCLUDED.file_size_kb
+            file_size_kb       = EXCLUDED.file_size_kb,
+            execution_id       = EXCLUDED.execution_id,
+            created_at         = NOW()
         RETURNING snapshot_id
         """,
         (
@@ -298,6 +300,7 @@ def run_job_ingest_orders(run_date: date) -> tuple[str, pd.DataFrame | None]:
     try:
         if not raw_path.exists():
             raise FileNotFoundError(f"Source file not found: {raw_path.name}")
+
 
         df = pd.read_csv(raw_path)
         rows_read = len(df)

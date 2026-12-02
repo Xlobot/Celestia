@@ -71,7 +71,7 @@ class EvidencePackager:
 
         top_cause = ranked_causes[0] if ranked_causes else None
 
-        # 3. Fetch supporting log excerpts for top cause
+        # 3. Fetch supporting log excerpts for top cause (preserving failure priority across retries)
         log_excerpts = []
         if top_cause:
             job_id = top_cause["job_id"]
@@ -81,13 +81,12 @@ class EvidencePackager:
                        rows_read, rows_written, duration_seconds, log_reference
                 FROM job_execution_logs
                 WHERE job_id = %s AND run_date = %s
-                ORDER BY execution_id DESC
-                LIMIT 1
+                ORDER BY started_at ASC, execution_id ASC
                 """,
                 (job_id, run_date)
             )
-            if job_logs:
-                jl = job_logs[0]
+            jl = self.rca_engine._select_relevant_execution(job_logs)
+            if jl:
                 if jl["error_message"]:
                     log_excerpts.append(f"[{jl['error_type'] or 'ERROR'}] {jl['error_message']}")
                 if jl["status"] == "partial_load_warning":

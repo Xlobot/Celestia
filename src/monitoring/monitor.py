@@ -21,7 +21,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from db.connection import fetch_all, execute_returning
+from db.connection import fetch_all, execute_returning, execute
 from src.monitoring.checks import (
     check_freshness,
     check_schema_drift,
@@ -29,7 +29,7 @@ from src.monitoring.checks import (
     check_null_rates,
 )
 
-# Datasets to monitor and their freshness SLAs (hours)
+# Baseline SLA defaults; supplemented dynamically from `pipeline_jobs`
 MONITORED_DATASETS = {
     "raw.customers":                    {"sla_hours": 25},
     "raw.orders":                       {"sla_hours": 25},
@@ -41,19 +41,110 @@ MONITORED_DATASETS = {
 SEVERITY_ORDER = {"critical": 4, "high": 3, "medium": 2, "low": 1}
 
 
+def get_monitored_datasets() -> dict[str, dict[str, int]]:
+    """
+    Merge registered active datasets from `pipeline_jobs` with `MONITORED_DATASETS`
+    so newly registered tables/datasets are monitored automatically.
+    """
+    merged = {k: dict(v) for k, v in MONITORED_DATASETS.items()}
+    try:
+        jobs = fetch_all(
+            "SELECT input_datasets, output_datasets, sla_max_duration_sec FROM pipeline_jobs WHERE is_active = TRUE"
+        )
+        for job in jobs:
+            for col in ("input_datasets", "output_datasets"):
+                ds_list = job.get(col) or []
+                if isinstance(ds_list, str):
+                    ds_list = json.loads(ds_list)
+                for ds in ds_list:
+                    merged.setdefault(ds, {"sla_hours": 25})
+    except Exception:
+        pass
+    return merged
+
+
+def _record_or_update_incident(run_date: date, anomaly: dict) -> tuple[int, bool]:
+    """
+    Idempotently insert a new open incident or update an active duplicate
+    matching `(run_date, trigger_type, affected_datasets)`.
+    Returns `(incident_id, is_new)`.
+    """
+    affected_json = json.dumps([anomaly["dataset"]])
+    evidence_payload = {
+        "check": anomaly["check"],
+        "detail": anomaly["detail"],
+        "evidence": anomaly.get("evidence", {}),
+        "occurrence_count": 1,
+    }
+
+    inserted_id = execute_returning(
+        """
+        INSERT INTO incidents
+            (run_date, trigger_type, severity, affected_datasets,
+             ranked_causes, evidence_package)
+        VALUES (%s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb)
+        ON CONFLICT (run_date, trigger_type, affected_datasets)
+            WHERE status IN ('open', 'investigating')
+        DO NOTHING
+        RETURNING incident_id
+        """,
+        (
+            run_date,
+            anomaly["trigger_type"],
+            anomaly["severity"],
+            affected_json,
+            json.dumps([]),
+            json.dumps(evidence_payload),
+        ),
+    )
+    if inserted_id is not None:
+        return int(inserted_id), True
+
+    existing = fetch_all(
+        """
+        SELECT incident_id, evidence_package
+        FROM incidents
+        WHERE run_date = %s
+          AND trigger_type = %s
+          AND affected_datasets = %s::jsonb
+          AND status IN ('open', 'investigating')
+        ORDER BY incident_id DESC
+        LIMIT 1
+        """,
+        (run_date, anomaly["trigger_type"], affected_json),
+    )
+    inc_id = int(existing[0]["incident_id"])
+    prev_pkg = existing[0].get("evidence_package") or {}
+    if isinstance(prev_pkg, str):
+        prev_pkg = json.loads(prev_pkg)
+    occ = int(prev_pkg.get("occurrence_count", 1)) + 1
+    evidence_payload["occurrence_count"] = occ
+    execute(
+        """
+        UPDATE incidents
+        SET detected_at = NOW(),
+            evidence_package = %s::jsonb
+        WHERE incident_id = %s
+        """,
+        (json.dumps(evidence_payload), inc_id),
+    )
+    return inc_id, False
+
+
 def run_monitoring(run_date: date) -> list[dict]:
     """
     Run all checks for all monitored datasets on run_date.
-    Writes any detected anomalies to the incidents table.
-    Returns list of incidents created.
+    Writes newly detected anomalies to the incidents table (deduplicating active alerts).
+    Returns list of newly created incidents.
     """
     print(f"\n{'='*60}")
     print(f"  MONITORING RUN — {run_date}")
     print(f"{'='*60}")
 
     all_anomalies = []
+    monitored = get_monitored_datasets()
 
-    for dataset_name, config in MONITORED_DATASETS.items():
+    for dataset_name, config in monitored.items():
         print(f"\n  Checking: {dataset_name}")
         print(f"  {'-'*50}")
 
@@ -77,7 +168,7 @@ def run_monitoring(run_date: date) -> list[dict]:
 
         all_anomalies.extend(dataset_anomalies)
 
-    # ── Write incidents to database ───────────────────────────
+    # ── Write incidents to database (deduplicated) ────────────
     incidents_created = []
 
     if not all_anomalies:
@@ -85,46 +176,31 @@ def run_monitoring(run_date: date) -> list[dict]:
     else:
         print(f"\n  {len(all_anomalies)} anomaly/anomalies detected. Writing incidents...")
 
-        # Group anomalies: one incident per unique (trigger_type, dataset)
         for anomaly in all_anomalies:
-            incident_id = execute_returning(
-                """
-                INSERT INTO incidents
-                    (run_date, trigger_type, severity, affected_datasets,
-                     ranked_causes, evidence_package)
-                VALUES (%s, %s, %s, %s, %s, %s)
-                RETURNING incident_id
-                """,
-                (
-                    run_date,
-                    anomaly["trigger_type"],
-                    anomaly["severity"],
-                    json.dumps([anomaly["dataset"]]),
-                    json.dumps([]),                     # filled by RCA engine (Week 4)
-                    json.dumps({
-                        "check":    anomaly["check"],
-                        "detail":   anomaly["detail"],
-                        "evidence": anomaly.get("evidence", {}),
-                    }),
-                )
-            )
+            incident_id, is_new = _record_or_update_incident(run_date, anomaly)
             anomaly["incident_id"] = incident_id
-            incidents_created.append(anomaly)
-            print(f"    -> Incident #{incident_id}: [{anomaly['severity'].upper()}] "
-                  f"{anomaly['trigger_type']} on {anomaly['dataset']}")
+            anomaly["is_new"] = is_new
+            if is_new:
+                incidents_created.append(anomaly)
+                print(f"    -> Incident #{incident_id}: [{anomaly['severity'].upper()}] "
+                      f"{anomaly['trigger_type']} on {anomaly['dataset']}")
+            else:
+                print(f"    -> Deduplicated active Incident #{incident_id}: "
+                      f"{anomaly['trigger_type']} on {anomaly['dataset']}")
 
-        # ── Automatically invoke RCA to populate ranked causes ───
-        print("\n  Triggering Root Cause Analysis on newly created incidents...")
-        try:
-            from src.rca.engine import RootCauseEngine
-            rca_engine = RootCauseEngine()
-            for anomaly in incidents_created:
-                inc_id = anomaly["incident_id"]
-                rca_res = rca_engine.investigate_incident(inc_id)
-                top_c = rca_res.get("top_root_cause", "Unknown")
-                print(f"    [RCA Resolved] Incident #{inc_id} attributed to: {top_c}")
-        except Exception as rca_err:
-            print(f"    [WARNING] Automated RCA failed to run: {rca_err}")
+        # ── Automatically invoke RCA on newly created incidents ───
+        if incidents_created:
+            print("\n  Triggering Root Cause Analysis on newly created incidents...")
+            try:
+                from src.rca.engine import RootCauseEngine
+                rca_engine = RootCauseEngine()
+                for anomaly in incidents_created:
+                    inc_id = anomaly["incident_id"]
+                    rca_res = rca_engine.investigate_incident(inc_id)
+                    top_c = rca_res.get("top_root_cause", "Unknown")
+                    print(f"    [RCA Resolved] Incident #{inc_id} attributed to: {top_c}")
+            except Exception as rca_err:
+                print(f"    [WARNING] Automated RCA failed to run: {rca_err}")
 
     print(f"\n{'='*60}")
     print(f"  Monitoring complete. {len(incidents_created)} incident(s) opened.")

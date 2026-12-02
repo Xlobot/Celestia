@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Celestia — Data Pipeline Root Cause &amp; Recovery</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Architectural Navigation Bar -->
+  <header class="nav">
+    <div class="container nav-inner">
+      <div class="nav-left">
+        <a href="#top" class="brand">
+          <svg class="brand-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="6" cy="6" r="3"></circle>
+            <circle cx="6" cy="18" r="3"></circle>
+            <circle cx="18" cy="12" r="3"></circle>
+            <path d="M8.7 7.4L15.3 10.6"></path>
+            <path d="M8.7 16.6L15.3 13.4"></path>
+          </svg>
+          <span>Celestia</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary">
+          <a href="#workbench" class="nav-link">Live triage</a>
+          <a href="#benchmark" class="nav-link">Benchmark</a>
+          <a href="#architecture" class="nav-link">Checks</a>
+          <a href="#quickstart" class="nav-link">Run locally</a>
+        </nav>
+      </div>
+
+      <div class="nav-actions">
+        <span class="sig-meta">
+          <span class="status-dot dot-green-dark" aria-hidden="true"></span>
+          <span>6.7 ms · UTC</span>
+        </span>
+        <a href="https://github.com/Xlobot/Celestia" target="_blank" rel="noopener noreferrer" class="nav-link">GitHub</a>
+        <a href="http://localhost:8501" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-primary">Open console</a>
+      </div>
+
+      <button id="menu-toggle" class="menu-toggle" aria-label="Toggle navigation menu" aria-expanded="false">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+          <line x1="4" y1="7" x2="20" y2="7"></line>
+          <line x1="4" y1="12" x2="20" y2="12"></line>
+          <line x1="4" y1="17" x2="20" y2="17"></line>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="mobile-menu" class="mobile-menu">
+    <a href="#workbench" class="nav-link">Live triage</a>
+    <a href="#benchmark" class="nav-link">Benchmark</a>
+    <a href="#architecture" class="nav-link">Checks</a>
+    <a href="#quickstart" class="nav-link">Run locally</a>
+    <a href="https://github.com/Xlobot/Celestia" target="_blank" rel="noopener noreferrer" class="nav-link">GitHub</a>
+    <a href="http://localhost:8501" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-primary">Open console</a>
+  </div>
+
+  <main id="top">
+    <!-- Hero: Warm Paper Editorial Typography + Live Animated Bipartite Flow Stage + Obsidian Workbench -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-top">
+          <div class="hero-copy">
+            <h1 class="hero-title">
+              Pinpoint which job <span class="hero-title-accent">broke</span>, and prove why
+            </h1>
+            <p class="hero-sub">
+              Celestia models pipeline jobs and datasets in a bipartite NetworkX graph, detects table drift with Tukey IQR and Isolation Forest telemetry, and verifies cascading recovery behind human sign-off
+            </p>
+            <div class="hero-actions">
+              <a href="http://localhost:8501" target="_blank" rel="noopener noreferrer" class="btn btn-hero btn-primary">Open local console</a>
+              <a href="#workbench" class="btn btn-hero btn-secondary">Test interactive triage</a>
+            </div>
+          </div>
+
+          <!-- Animated Bipartite Pipeline Topology SVG -->
+          <div class="hero-stage" aria-label="Animated pipeline dependency flow showing fault isolation and recovery">
+            <div class="stage-top-bar">
+              <span id="svg-stage-caption" class="stage-caption">Fault isolated at job_ingest_orders</span>
+              <span id="svg-sim-state" class="sim-state-label state-fault">Active triage</span>
+            </div>
+
+            <svg class="flow-svg" viewBox="0 0 600 248" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Bipartite DAG diagram linking customers and orders ingestion streams to customer sales summary">
+              <!-- Base architectural wires (rendered strictly beneath nodes) -->
+              <path class="dag-wire" d="M 104 52 L 132 52 M 252 52 L 280 52" />
+              <path class="dag-wire" d="M 104 196 L 132 196 M 252 196 L 280 196" />
+              <path class="dag-wire" d="M 384 52 C 406 52, 406 114, 424 114" />
+              <path class="dag-wire" d="M 384 196 C 406 196, 406 134, 424 134" />
+
+              <!-- Animated flowing telemetry signals (strictly along connector channels) -->
+              <path id="flow-customers" class="dag-flow" d="M 104 52 L 132 52 M 252 52 L 280 52" />
+              <path id="flow-orders" class="dag-flow" d="M 104 196 L 132 196 M 252 196 L 280 196" />
+              <path id="flow-summary" class="dag-flow" d="M 384 52 C 406 52, 406 114, 424 114 M 384 196 C 406 196, 406 134, 424 134" />
+
+              <!-- Customers branch -->
+              <g class="dag-node">
+                <rect x="8" y="32" width="96" height="40" rx="6" fill="#fdfbf7" stroke="rgba(24,21,18,0.18)" />
+                <text x="56" y="52" dominant-baseline="central" text-anchor="middle" fill="#544d44" font-family="JetBrains Mono" font-size="9.5">raw.customers</text>
+              </g>
+              <g id="node-ingest-customers" class="dag-node">
+                <rect x="132" y="32" width="120" height="40" rx="6" fill="#ece7dc" stroke="rgba(24,21,18,0.24)" />
+                <text x="192" y="52" dominant-baseline="central" text-anchor="middle" fill="#181512" font-family="JetBrains Mono" font-size="9.5">ingest_customers</text>
+              </g>
+              <g class="dag-node">
+                <rect x="280" y="32" width="104" height="40" rx="6" fill="#fdfbf7" stroke="rgba(24,21,18,0.18)" />
+                <text x="332" y="52" dominant-baseline="central" text-anchor="middle" fill="#544d44" font-family="JetBrains Mono" font-size="9.5">clean.customers</text>
+              </g>
+
+              <!-- Orders branch -->
+              <g class="dag-node">
+                <rect x="8" y="176" width="96" height="40" rx="6" fill="#fdfbf7" stroke="rgba(24,21,18,0.18)" />
+                <text x="56" y="196" dominant-baseline="central" text-anchor="middle" fill="#544d44" font-family="JetBrains Mono" font-size="9.5">raw.orders</text>
+              </g>
+              <g id="node-ingest-orders" class="dag-node">
+                <rect x="132" y="176" width="120" height="40" rx="6" fill="#ece7dc" stroke="rgba(24,21,18,0.24)" />
+                <text x="192" y="196" dominant-baseline="central" text-anchor="middle" fill="#181512" font-family="JetBrains Mono" font-size="9.5">ingest_orders</text>
+              </g>
+              <g class="dag-node">
+                <rect x="280" y="176" width="104" height="40" rx="6" fill="#fdfbf7" stroke="rgba(24,21,18,0.18)" />
+                <text x="332" y="196" dominant-baseline="central" text-anchor="middle" fill="#544d44" font-family="JetBrains Mono" font-size="9.5">clean.orders</text>
+              </g>
+
+              <!-- Downstream Join Node -->
+              <g id="node-sales-summary" class="dag-node">
+                <rect x="424" y="100" width="168" height="48" rx="6" fill="#141519" stroke="#141519" />
+                <text x="508" y="124" dominant-baseline="central" text-anchor="middle" fill="#f1efe9" font-family="JetBrains Mono" font-size="9.5">build_sales_summary</text>
+              </g>
+            </svg>
+          </div>
+        </div>
+
+        <!-- Obsidian Workbench Rising Over the Fold -->
+        <div id="workbench" class="console-shell" aria-label="Interactive root cause triage and recovery simulator">
+          <div class="console-bar">
+            <div class="scenario-tabs" role="tablist" aria-label="Fault injection scenarios">
+              <button class="scenario-tab is-active" data-scenario="null_spike" role="tab" aria-selected="true">Null spike</button>
+              <button class="scenario-tab" data-scenario="missing_file" role="tab" aria-selected="false">Missing file</button>
+              <button class="scenario-tab" data-scenario="row_drop" role="tab" aria-selected="false">Row drop</button>
+              <button class="scenario-tab" data-scenario="schema_drift" role="tab" aria-selected="false">Schema drift</button>
+            </div>
+            <div class="console-actions">
+              <span class="mono" style="font-size: 12px; color: var(--console-muted);">Interactive workbench</span>
+              <button id="btn-sim-recover" class="btn btn-sm btn-ember">Simulate recovery</button>
+            </div>
+          </div>
+
+          <div class="console-grid">
+            <!-- Left: Grounded RCA Score Meter + Weighted Factor Bars -->
+            <div class="console-pane">
+              <div class="pane-head">
+                <h2 class="pane-title">Grounded causal ranking</h2>
+                <span id="preview-trigger" class="mono" style="font-size: 12px; color: var(--negative-light);">#327 · null_rate_spike</span>
+              </div>
+              <div class="score-row">
+                <span id="preview-culprit" class="culprit-job">job_ingest_orders</span>
+                <span id="preview-score" class="score-readout">80 / 100</span>
+              </div>
+              <p id="preview-summary" class="console-summary"></p>
+              <ul id="preview-evidence" class="evidence-list"></ul>
+            </div>
+
+            <!-- Right: Blast Radius, Preconditions & Live Recovery Cascade -->
+            <div class="console-pane">
+              <div class="pane-head">
+                <h2 class="pane-title">Blast radius and safety gate</h2>
+                <span id="preview-gate-state" class="mono" style="font-size: 12px;">Preconditions met</span>
+              </div>
+              <div class="kv-row">
+                <div class="kv-label">Action playbook</div>
+                <div id="preview-action" class="kv-val">FILTER_QUARANTINE_AND_REPROCESS</div>
+              </div>
+              <div class="kv-row">
+                <div class="kv-label">Downstream datasets impacted</div>
+                <div id="preview-blast" class="kv-val">clean.orders, analytics.customer_sales_summary</div>
+              </div>
+              <div class="kv-row">
+                <div class="kv-label">Topological execution order</div>
+                <div id="preview-order" class="kv-val">job_ingest_orders -&gt; job_build_sales_summary</div>
+              </div>
+              <div class="kv-row">
+                <div class="kv-label">Precondition state</div>
+                <div id="preview-gate" class="kv-val">Preconditions met, ready for human approval</div>
+              </div>
+
+              <div class="cascade-strip" aria-label="Four-stage recovery progression">
+                <div class="cascade-step">1. Plan</div>
+                <div class="cascade-step">2. Safety</div>
+                <div class="cascade-step">3. Re-run</div>
+                <div class="cascade-step">4. Verified</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Benchmark Section with Animated Count-Ups & Score Chart -->
+    <section id="benchmark" class="section">
+      <div class="container">
+        <div class="section-header" data-reveal>
+          <p class="section-kicker">Benchmark and verification</p>
+          <h2 class="section-title">Measured against ground-truth lineage across 15 trials</h2>
+          <p class="section-desc">
+            Evaluated across 10 randomized fault scenarios plus 5 weekday and weekend clean baselines, alongside 17 PostgreSQL verification checks
+          </p>
+        </div>
+
+        <div class="metrics-bar" data-reveal>
+          <div class="metric-cell">
+            <div class="metric-label">Top-1 RCA accuracy</div>
+            <div class="metric-val is-ember" data-count-to="100.0" data-decimals="1" data-suffix="%">100.0%</div>
+            <div class="metric-ref">10 / 10 fault trials</div>
+          </div>
+          <div class="metric-cell">
+            <div class="metric-label">Blast radius precision</div>
+            <div class="metric-val" data-count-to="100.0" data-decimals="1" data-suffix="%">100.0%</div>
+            <div class="metric-ref">100.0% recall vs DAG</div>
+          </div>
+          <div class="metric-cell">
+            <div class="metric-label">False positive rate</div>
+            <div class="metric-val" data-count-to="0.0" data-decimals="1" data-suffix="%">0.0%</div>
+            <div class="metric-ref">0 / 5 clean baselines</div>
+          </div>
+          <div class="metric-cell">
+            <div class="metric-label">Mean diagnosis latency</div>
+            <div class="metric-val" data-count-to="6.7" data-decimals="1" data-suffix=" ms">6.7 ms</div>
+            <div class="metric-ref">vs ~45m manual log triage</div>
+          </div>
+        </div>
+
+        <div class="split-grid">
+          <div id="weights-chart" class="card" data-reveal>
+            <h3 class="card-title">Five-factor evidence scoring rubric</h3>
+            <p class="card-sub">Ranks suspect jobs from 0 to 100 points so skipped downstream dependents never beat upstream root failures</p>
+
+            <div class="chart-list">
+              <div class="chart-row">
+                <span class="chart-label">Job failed execution</span>
+                <div class="chart-track"><div class="chart-bar is-lead" data-width="100%"></div></div>
+                <span class="chart-pts">+35 pts</span>
+              </div>
+              <div class="chart-row">
+                <span class="chart-label">Upstream DAG / root owner</span>
+                <div class="chart-track"><div class="chart-bar" data-width="71%"></div></div>
+                <span class="chart-pts">+25 pts</span>
+              </div>
+              <div class="chart-row">
+                <span class="chart-label">Anomalous output / input</span>
+                <div class="chart-track"><div class="chart-bar" data-width="57%"></div></div>
+                <span class="chart-pts">+20 pts</span>
+              </div>
+              <div class="chart-row">
+                <span class="chart-label">Isolation Forest ML flag</span>
+                <div class="chart-track"><div class="chart-bar" data-width="29%"></div></div>
+                <span class="chart-pts">+10 pts</span>
+              </div>
+              <div class="chart-row">
+                <span class="chart-label">Earliest failing node</span>
+                <div class="chart-track"><div class="chart-bar" data-width="29%"></div></div>
+                <span class="chart-pts">+10 pts</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="architecture" class="card" data-reveal>
+            <h3 class="card-title">Four validation checks and telemetry ML</h3>
+            <p class="card-sub">Table checks run before an Isolation Forest runtime detector scores execution speed</p>
+
+            <div class="row-list">
+              <div class="row-item">
+                <svg class="row-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9"></circle>
+                  <polyline points="12 7 12 12 15 15"></polyline>
+                </svg>
+                <div>
+                  <div class="row-title">Timestamp freshness SLA</div>
+                  <div class="row-desc">Computes true elapsed hours from TIMESTAMPTZ snapshots</div>
+                </div>
+                <span class="row-meta">25h SLA</span>
+              </div>
+
+              <div class="row-item">
+                <svg class="row-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+                  <line x1="3" y1="10" x2="21" y2="10"></line>
+                </svg>
+                <div>
+                  <div class="row-title">MD5 schema fingerprinting</div>
+                  <div class="row-desc">Detects column drops, additions, and int64-to-object casts</div>
+                </div>
+                <span class="row-meta">O(1) hash</span>
+              </div>
+
+              <div class="row-item">
+                <svg class="row-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                  <polyline points="3 17 9 11 13 15 21 7"></polyline>
+                </svg>
+                <div>
+                  <div class="row-title">Day-typed Tukey IQR bounds</div>
+                  <div class="row-desc">Separates weekdays from weekends with a 15% variance floor</div>
+                </div>
+                <span class="row-meta">30d window</span>
+              </div>
+
+              <div class="row-item">
+                <svg class="row-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                  <path d="M12 2v20"></path>
+                  <path d="M2 12h20"></path>
+                </svg>
+                <div>
+                  <div class="row-title">Isolation Forest job telemetry</div>
+                  <div class="row-desc">Flags runtime, row count, and throughput shifts on quiet faults</div>
+                </div>
+                <span class="row-meta">100 trees</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Local Quickstart -->
+    <section id="quickstart" class="section" style="border-bottom: none;">
+      <div class="container">
+        <div class="cli-grid" data-reveal>
+          <div>
+            <p class="section-kicker">Run locally</p>
+            <h2 class="section-title">Deterministic by default, verifiable end to end</h2>
+            <p class="section-desc" style="margin-bottom: 24px;">
+              Works completely offline using grounded JSON evidence contracts and deterministic incident synthesis, or connects to external Gemini / OpenAI keys when configured
+            </p>
+            <div class="hero-actions">
+              <a href="http://localhost:8501" target="_blank" rel="noopener noreferrer" class="btn btn-hero btn-primary">Launch console</a>
+              <a href="https://github.com/Xlobot/Celestia" target="_blank" rel="noopener noreferrer" class="btn btn-hero btn-secondary">Clone repository</a>
+            </div>
+          </div>
+
+          <div class="terminal-box">
+            <div class="terminal-top">
+              <span class="terminal-label">bash · Quick start</span>
+              <button id="copy-cli" class="copy-btn">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="9" width="13" height="13" rx="2"></rect>
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                </svg>
+                <span>Copy</span>
+              </button>
+            </div>
+            <pre id="cli-commands" class="terminal-code"><span class="cmd-comment"># 1. Initialize idempotent schema and 21-day baseline</span>
+psql -U postgres -d pipeline_rca -f db/schema.sql
+python pipelines/backfill_history.py
+
+<span class="cmd-comment"># 2. Run pytest verification suite and 15-trial benchmark</span>
+python -m pytest -v
+python tests/fault_injection/evaluate_system.py
+
+<span class="cmd-comment"># 3. Start the interactive engineering console</span>
+streamlit run src/dashboard/app.py</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-meta">Celestia — Grounded Pipeline Root Cause Analysis &amp; Recovery</div>
+      <div class="footer-links">
+        <a href="https://github.com/Xlobot/Celestia" target="_blank" rel="noopener noreferrer" class="footer-link">GitHub</a>
+        <a href="http://localhost:8501" target="_blank" rel="noopener noreferrer" class="footer-link">Streamlit Console</a>
+        <a href="../README.md" class="footer-link">README</a>
+        <a href="../STUDY_NOTES.md" class="footer-link">Study Notes</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

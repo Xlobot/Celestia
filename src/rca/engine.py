@@ -24,6 +24,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 from db.connection import fetch_all, execute
 from src.graph.pipeline_graph import PipelineGraph
 from src.anomaly.isolation_forest import JobExecutionAnomalyDetector
+from src.security.sanitizer import redact_sensitive_text
 
 
 class RootCauseEngine:
@@ -43,32 +44,32 @@ class RootCauseEngine:
         )
         return len(snaps) > 0
 
+    def _select_relevant_execution_with_index(
+        self, executions: List[Dict[str, Any]]
+    ) -> tuple[Optional[Dict[str, Any]], int]:
+        """
+        Given multiple runs of a job on the same date, selects the most relevant
+        execution and its 1-based chronological index.
+        Prioritizes: failed > partial_load_warning > skipped > latest run.
+        """
+        if not executions:
+            return None, 0
+
+        for priority_status in ("failed", "partial_load_warning", "skipped"):
+            for idx, ex in enumerate(executions, start=1):
+                if ex["status"] == priority_status:
+                    return ex, idx
+
+        return executions[-1], len(executions)
+
     def _select_relevant_execution(self, executions: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         """
         Given multiple runs of a job on the same date, selects the most relevant
         execution for root cause investigation.
         Prioritizes: failed > partial_load_warning > skipped > latest run.
         """
-        if not executions:
-            return None
-
-        # Look for explicit failures first
-        for ex in executions:
-            if ex["status"] == "failed":
-                return ex
-
-        # Look for warnings next
-        for ex in executions:
-            if ex["status"] == "partial_load_warning":
-                return ex
-
-        # Look for skipped runs
-        for ex in executions:
-            if ex["status"] == "skipped":
-                return ex
-
-        # Default to the latest execution
-        return executions[-1]
+        selected, _ = self._select_relevant_execution_with_index(executions)
+        return selected
 
     def investigate_incident(self, incident_id: int) -> Dict[str, Any]:
         """
@@ -152,7 +153,7 @@ class RootCauseEngine:
         for job_meta in registered_jobs:
             job_id = job_meta["job_id"]
             job_execs = exec_map.get(job_id, [])
-            job_exec = self._select_relevant_execution(job_execs)
+            job_exec, run_num = self._select_relevant_execution_with_index(job_execs)
 
             score = 0
             evidence_points = []
@@ -164,30 +165,39 @@ class RootCauseEngine:
             if isinstance(inputs, str):
                 inputs = json.loads(inputs)
 
-            # ── Factor 1: Upstream Lineage ───────────────────────
+            # ── Factor 1: Upstream Lineage / Root Source Ownership ─
             is_upstream = False
+            is_root_consumer = False
             for ds in target_datasets:
                 ancestors = self.graph.get_upstream_ancestors(ds, node_type="job")
                 if job_id in ancestors or job_id == ds:
                     is_upstream = True
                     break
+                # Root input dataset (in-degree 0) has no upstream job; its consumer job owns ingestion
+                if not ancestors and ds in inputs:
+                    is_root_consumer = True
 
             if is_upstream:
                 score += 25
                 evidence_points.append(
                     f"Job '{job_id}' is directly upstream in the DAG lineage of the affected dataset(s)."
                 )
+            elif is_root_consumer:
+                score += 25
+                evidence_points.append(
+                    f"Job '{job_id}' is the direct ingestion consumer of the anomalous root source dataset(s)."
+                )
 
             # ── Factor 2: Job Execution Status ───────────────────
             if job_exec:
                 status = job_exec["status"]
                 total_runs = len(job_execs)
-                run_note = f" (run 1 of {total_runs})" if total_runs > 1 else ""
+                run_note = f" (run {run_num} of {total_runs})" if total_runs > 1 else ""
 
                 if status == "failed":
                     score += 35
                     err_type = job_exec.get("error_type") or "JobFailed"
-                    err_msg = job_exec.get("error_message") or ""
+                    err_msg = redact_sensitive_text(job_exec.get("error_message") or "")
                     evidence_points.append(
                         f"Job execution failed with status 'failed'{run_note} ({err_type}: {err_msg})."
                     )
@@ -215,21 +225,33 @@ class RootCauseEngine:
                     )
 
             # ── Factor 3: Input/Output Anomaly Association ───────
-            # Did this job produce or consume an anomalous dataset?
-            outputs = job_meta["output_datasets"]
-            if isinstance(outputs, str):
-                outputs = json.loads(outputs)
-            inputs = job_meta["input_datasets"]
-            if isinstance(inputs, str):
-                inputs = json.loads(inputs)
+            # Scope anomaly attribution to datasets connected to the investigated targets
+            relevant_anomalies = set()
+            for tds in target_datasets:
+                if tds in anomalous_datasets:
+                    relevant_anomalies.add(tds)
+                relevant_anomalies.update(
+                    d for d in self.graph.get_upstream_ancestors(tds, node_type="dataset") if d in anomalous_datasets
+                )
+                relevant_anomalies.update(
+                    d for d in self.graph.get_downstream_impact(tds, node_type="dataset") if d in anomalous_datasets
+                )
 
-            produced_anomalies = [ds for ds in outputs if ds in anomalous_datasets]
-            consumed_anomalies = [ds for ds in inputs if ds in anomalous_datasets]
+            produced_anomalies = [ds for ds in outputs if ds in relevant_anomalies]
+            consumed_anomalies = [
+                ds for ds in inputs
+                if ds in relevant_anomalies and not self.graph.get_upstream_ancestors(ds, node_type="job")
+            ]
 
             if produced_anomalies:
                 score += 20
                 evidence_points.append(
                     f"Job produces dataset(s) exhibiting verified anomalies: {produced_anomalies}."
+                )
+            elif consumed_anomalies:
+                score += 20
+                evidence_points.append(
+                    f"Job consumes root source dataset(s) exhibiting verified anomalies: {consumed_anomalies}."
                 )
 
             # ── Factor 4: ML Anomaly Score (Isolation Forest) ────

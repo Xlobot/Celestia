@@ -19,7 +19,8 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from db.connection import test_connection, fetch_all
+from db.connection import test_connection as check_db_connection, fetch_all, execute, execute_returning
+from datetime import datetime, timezone
 from src.graph.pipeline_graph import PipelineGraph
 from src.monitoring.checks import check_freshness, check_schema_drift, check_row_count, check_null_rates
 from src.anomaly.isolation_forest import JobExecutionAnomalyDetector
@@ -27,7 +28,7 @@ from src.rca.engine import RootCauseEngine
 from src.rca.evidence_packager import EvidencePackager
 from src.recovery.recovery_engine import RecoveryEngine
 
-def run_suite():
+def run_suite() -> bool:
     print("=" * 70)
     print("AI DATA PIPELINE RCA & RECOVERY ASSISTANT — MASTER HEALTH CHECK")
     print("=" * 70)
@@ -43,7 +44,7 @@ def run_suite():
     # 1. DATABASE CONNECTIVITY & RECORD COUNTS
     # ─────────────────────────────────────────────────────────
     print("\n[Layer 1: Database & Storage]")
-    db_ok = test_connection()
+    db_ok = check_db_connection()
     log_result("PostgreSQL Connection", db_ok, "Connected to pipeline_rca")
 
     if db_ok:
@@ -204,7 +205,80 @@ def run_suite():
     else:
         print(">> SOME CHECKS FAILED. PLEASE REVIEW LOG ABOVE. <<")
     print("=" * 70)
+    return passed_checks == total_checks
+
+
+def test_full_system_verification():
+    """Pytest entry point for the 17-point system verification suite."""
+    assert run_suite() is True
+
+
+def test_bug_regressions():
+    """Regression checks for multi-run RCA, EvidencePackager, same-day SLA freshness, and MAX_RETRIES."""
+    test_date = date(2099, 2, 10)
+    execute("DELETE FROM incidents WHERE run_date = %s", (test_date,))
+    execute("DELETE FROM dataset_snapshots WHERE snapshot_date = %s", (test_date,))
+    execute("DELETE FROM job_execution_logs WHERE run_date = %s", (test_date,))
+    try:
+        # 1. Multi-run history: Run 1 success, Run 2 failed -> RCA & EvidencePackager must surface Run 2 failure
+        execute(
+            "INSERT INTO job_execution_logs (job_id, run_date, started_at, ended_at, status) "
+            "VALUES ('job_ingest_orders', %s, NOW() - interval '2 hours', NOW() - interval '1 hour', 'success')",
+            (test_date,),
+        )
+        execute(
+            "INSERT INTO job_execution_logs (job_id, run_date, started_at, ended_at, status, error_type, error_message) "
+            "VALUES ('job_ingest_orders', %s, NOW() - interval '30 minutes', NOW() - interval '29 minutes', 'failed', 'FileNotFoundError', 'Orders file absent on run 2')",
+            (test_date,),
+        )
+        execute(
+            "INSERT INTO job_execution_logs (job_id, run_date, started_at, ended_at, status, error_type, error_message) "
+            "VALUES ('job_ingest_orders', %s, NOW() - interval '10 minutes', NOW() - interval '9 minutes', 'failed', 'Timeout', 'Attempt 3 failed')",
+            (test_date,),
+        )
+        execute(
+            "INSERT INTO job_execution_logs (job_id, run_date, started_at, ended_at, status, error_type, error_message) "
+            "VALUES ('job_ingest_orders', %s, NOW() - interval '5 minutes', NOW() - interval '4 minutes', 'failed', 'Timeout', 'Attempt 4 failed')",
+            (test_date,),
+        )
+        inc_id = execute_returning(
+            "INSERT INTO incidents (run_date, trigger_type, severity, affected_datasets, status) "
+            "VALUES (%s, 'missing_file', 'critical', '[\"raw.orders\"]', 'open') RETURNING incident_id",
+            (test_date,),
+        )
+
+        # RCA must rank job_ingest_orders #1 even for root dataset raw.orders, and report exact run index (run 2 of 4)
+        inv = RootCauseEngine().investigate_incident(inc_id)
+        assert inv["top_root_cause"] == "job_ingest_orders"
+        top_ev = inv["ranked_causes"][0]["evidence"]
+        assert any("run 2 of 4" in ev for ev in top_ev), f"Unexpected run note: {top_ev}"
+
+        # EvidencePackager must preserve FileNotFoundError excerpt instead of only returning latest log without it
+        pkg = EvidencePackager().build_package(inc_id)
+        assert any("FileNotFoundError" in ex for ex in pkg["supporting_log_excerpts"])
+
+        # RecoveryEngine must enforce MAX_RETRIES=3 (>= 3 failures)
+        plan = RecoveryEngine().generate_recovery_plan(inc_id)
+        assert plan["is_safe_to_execute"] is False
+        assert any("MAX_RETRIES" in err or "limit: 3" in err for err in plan["validation_errors"])
+
+        # Freshness SLA check must detect staleness within the same calendar date
+        stale_ts = datetime(2099, 2, 10, 0, 1, 0, tzinfo=timezone.utc)
+        check_ts = datetime(2099, 2, 10, 23, 59, 0, tzinfo=timezone.utc)
+        execute(
+            "INSERT INTO dataset_snapshots (dataset_name, snapshot_date, row_count, is_weekend, created_at) "
+            "VALUES ('raw.orders', %s, 1000, FALSE, %s)",
+            (test_date, stale_ts),
+        )
+        alerts = check_freshness("raw.orders", test_date, max_age_hours=12, as_of_time=check_ts)
+        assert len(alerts) == 1 and alerts[0]["trigger_type"] == "freshness_violation"
+    finally:
+        execute("DELETE FROM incidents WHERE run_date = %s", (test_date,))
+        execute("DELETE FROM dataset_snapshots WHERE snapshot_date = %s", (test_date,))
+        execute("DELETE FROM job_execution_logs WHERE run_date = %s", (test_date,))
+
 
 if __name__ == "__main__":
-    run_suite()
+    ok = run_suite()
+    sys.exit(0 if ok else 1)
 

@@ -21,6 +21,9 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from db.connection import fetch_all, execute
 from src.rca.evidence_packager import EvidencePackager
+from src.security.audit import record_audit_event
+from src.security.auth import require_permission
+from src.security.sanitizer import redact_sensitive_text
 
 
 class DiagnosticAssistant:
@@ -33,11 +36,23 @@ class DiagnosticAssistant:
         self.api_key_gemini = os.environ.get("GEMINI_API_KEY")
         self.api_key_openai = os.environ.get("OPENAI_API_KEY")
 
-    def generate_explanation(self, incident_id: int) -> Dict[str, Any]:
+    def generate_explanation(
+        self,
+        incident_id: int,
+        actor: str = "system",
+        actor_role: str = "operator",
+    ) -> Dict[str, Any]:
         """
-        Generates the diagnostic briefing for an incident, saves it to PostgreSQL,
-        and returns the markdown explanation.
+        Generates the sanitized diagnostic briefing for an incident, saves it to PostgreSQL,
+        records an audit event, and returns the markdown explanation.
         """
+        require_permission(
+            actor_role,
+            "generate_briefing",
+            actor=actor,
+            resource_type="incident",
+            resource_id=str(incident_id),
+        )
         pkg = self.packager.build_package(incident_id)
         if "error" in pkg:
             return {"error": pkg["error"]}
@@ -55,6 +70,15 @@ class DiagnosticAssistant:
             """,
             (explanation_md, recommendation_md, incident_id)
         )
+        record_audit_event(
+            actor=actor,
+            actor_role=actor_role,
+            action="briefing_generated",
+            resource_type="incident",
+            resource_id=str(incident_id),
+            outcome="success",
+            details={"top_candidate": pkg.get("root_cause_analysis", {}).get("top_candidate")},
+        )
 
         return {
             "incident_id": incident_id,
@@ -71,17 +95,17 @@ class DiagnosticAssistant:
         run_date = pkg["incident_date"]
         trigger = pkg["trigger_type"]
         severity = pkg["severity"]
-        detail = pkg["anomaly_detail"]
+        detail = redact_sensitive_text(pkg["anomaly_detail"])
         rca = pkg["root_cause_analysis"]
         top_cand = rca.get("top_candidate", "Unknown")
         top_name = rca.get("candidate_name", "Unknown")
         score = rca.get("evidence_score", 0)
         confidence = rca.get("confidence_level", "LOW")
-        facts = rca.get("supporting_facts", [])
+        facts = [redact_sensitive_text(f) for f in rca.get("supporting_facts", [])]
         blast_radius = pkg.get("blast_radius", [])
         rec = pkg.get("recommended_recovery", {})
         action = rec.get("action", "MANUAL_INVESTIGATION")
-        reason = rec.get("reason", "Investigate manually.")
+        reason = redact_sensitive_text(rec.get("reason", "Investigate manually."))
 
         # Grounded structured explanation
         explanation = f"""### [INCIDENT SUMMARY] Incident #{inc_id} ({trigger.replace('_', ' ').title()})
